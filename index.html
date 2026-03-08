@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0C1017" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Bütçem" />
+  <meta name="description" content="Kişisel bütçe ve finans takip uygulaması" />
+  <title>Bütçem</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; background: #0C1017; color: #E2EAF4; overflow: hidden; }
+    #root { height: 100%; display: flex; flex-direction: column; }
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-thumb { background: #252D3A; border-radius: 2px; }
+    input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useMemo, useEffect } = React;
+    const STORE_KEY = "butce_data_v1";
+    const saveData = (data) => { try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch(e) {} };
+    const loadData = () => { try { const d = localStorage.getItem(STORE_KEY); return d ? JSON.parse(d) : null; } catch(e) { return null; } };
+    const uid = () => Math.random().toString(36).substr(2, 9);
+    const fmt = (n) => new Intl.NumberFormat("tr-TR", { style: "currency", currency: "TRY", maximumFractionDigits: 0 }).format(n || 0);
+    const todayStr = () => new Date().toISOString().split("T")[0];
+    const monthName = () => new Date().toLocaleDateString("tr-TR", { month: "long", year: "numeric" });
+    const DEFAULT = {
+      income: 22000,
+      fixed: [
+        { id: uid(), name: "Kira", amount: 8500, dueDay: 1, category: "Konut", active: true },
+        { id: uid(), name: "Elektrik", amount: 420, dueDay: 15, category: "Fatura", active: true },
+        { id: uid(), name: "Doğalgaz", amount: 310, dueDay: 20, category: "Fatura", active: true },
+        { id: uid(), name: "İnternet", amount: 250, dueDay: 10, category: "Fatura", active: true },
+      ],
+      credits: [
+        { id: uid(), name: "Konut Kredisi", bank: "Ziraat", totalDebt: 580000, monthlyPayment: 4200, remainingMonths: 138, interestRate: 1.89, dueDay: 5 },
+        { id: uid(), name: "Taşıt Kredisi", bank: "Garanti", totalDebt: 95000, monthlyPayment: 2800, remainingMonths: 34, interestRate: 2.45, dueDay: 12 },
+      ],
+      cards: [
+        { id: uid(), name: "Garanti Bonus", bank: "Garanti", limit: 25000, used: 8400, dueDay: 20, minPayment: 420, statement: 8400 },
+        { id: uid(), name: "Yapı Kredi World", bank: "YKB", limit: 20000, used: 3200, dueDay: 15, minPayment: 160, statement: 3200 },
+      ],
+      advances: [
+        { id: uid(), name: "Ahmet Yılmaz", amount: 2000, date: "2026-02-10", dueDate: "2026-04-10", type: "verilen", status: "bekliyor", note: "Kişisel borç" },
+      ],
+      expenses: [
+        { id: uid(), description: "Market alışverişi", amount: 1200, category: "Yiyecek", date: todayStr() },
+        { id: uid(), description: "Akaryakıt", amount: 850, category: "Ulaşım", date: todayStr() },
+      ],
+    };
+    const TABS = [
+      { id: "dashboard", icon: "◈", label: "Özet" },
+      { id: "fixed", icon: "⊟", label: "Sabit" },
+      { id: "credits", icon: "⊞", label: "Krediler" },
+      { id: "cards", icon: "⊡", label: "Kartlar" },
+      { id: "advances", icon: "⇄", label: "Avans" },
+      { id: "expenses", icon: "◉", label: "Giderler" },
+    ];
+    const EXPENSE_CATS = ["Yiyecek", "Ulaşım", "Eğlence", "Sağlık", "Giyim", "Eğitim", "Diğer"];
+    const FIXED_CATS = ["Konut", "Fatura", "Abonelik", "Sigorta", "Diğer"];
+    const Badge = ({ children, color = "#5BBFAD" }) => (
+      <span style={{ background: color + "22", color, border: `1px solid ${color}44`, borderRadius: 6, padding: "2px 8px", fontSize: 11, fontFamily: "'DM Sans',sans-serif", fontWeight: 600, whiteSpace: "nowrap" }}>{children}</span>
+    );
+    const ProgressBar = ({ pct, color = "#5BBFAD", height = 8 }) => (
+      <div style={{ background: "#1C2433", borderRadius: 99, height, overflow: "hidden" }}>
+        <div style={{ width: `${Math.min(pct || 0, 100)}%`, height: "100%", background: color, borderRadius: 99, transition: "width .4s ease" }} />
+      </div>
+    );
+    const StatBox = ({ label, value, color = "#5BBFAD", icon, sub }) => (
+      <div style={{ background: "#13181F", border: "1px solid #1C2433", borderRadius: 14, padding: "16px 18px" }}>
+        <div style={{ fontSize: 10, color: "#5A6B7D", fontFamily: "'DM Sans',sans-serif", letterSpacing: ".8px", marginBottom: 6, textTransform: "uppercase" }}>{label}</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {icon && <span style={{ fontSize: 22 }}>{icon}</span>}
+          <div style={{ fontFamily: "'Playfair Display',serif", fontSize: 20, color, fontWeight: 700 }}>{value}</div>
+        </div>
+        {sub && <div style={{ fontSize: 11, color: "#5A6B7D", marginTop: 4, fontFamily: "'DM Sans',sans-serif" }}>{sub}</div>}
+      </div>
+    );
+    const Input = ({ style = {}, ...props }) => (
+      <input style={{ background: "#0C1017", border: "1px solid #252D3A", borderRadius: 10, color: "#E2EAF4", fontFamily: "'DM Sans',sans-serif", padding: "10px 14px", width: "100%", outline: "none", fontSize: 15, ...style }} {...props} />
+    );
+    const Sel = ({ children, ...props }) => (
+      <select style={{ background: "#0C1017", border: "1px solid #252D3A", borderRadius: 10, color: "#E2EAF4", fontFamily: "'DM Sans',sans-serif", padding: "10px 14px", width: "100%", outline: "none", fontSize: 15, appearance: "none" }} {...props}>{children}</select>
+    );
+    const Btn = ({ children, variant = "primary", style = {}, ...props }) => {
+      const v = { primary: { background: "#5BBFAD", color: "#0C1017" }, ghost: { background: "#1C2433", color: "#8899AA" }, danger: { background: "#FF6B6B22", color: "#FF6B6B", border: "1px solid #FF6B6B33" }, success: { background: "#4ECDC422", color: "#4ECDC4", border: "1px solid #4ECDC433" } };
+      return <button style={{ cursor: "pointer", border: "none", borderRadius: 10, fontFamily: "'DM Sans',sans-serif", fontWeight: 600, fontSize: 14, padding: "10px 18px", ...v[variant], ...style }} {...props}>{children}</button>;
+    };
+    const FRow = ({ label, children }) => (
+      <div style={{ marginBottom: 14 }}>
+        <div style={{ fontSize: 11, color: "#5A6B7D", marginBottom: 5, fontFamily: "'DM Sans',sans-serif", letterSpacing: ".5px" }}>{label}</div>
+        {children}
+      </div>
+    );
+    const Modal = ({ title, onClose, children }) => (
+      <div style={{ position: "fixed", inset: 0, background: "#000000DD", zIndex: 200, display: "flex", flexDirection: "column", justifyContent: "flex-end" }} onClick={e => e.target === e.currentTarget && onClose()}>
+        <div style={{ background: "#13181F", borderRadius: "20px 20px 0 0", padding: "20px 20px 32px", maxHeight: "92vh", overflowY: "auto" }}>
+          <div style={{ width: 40, height: 4, background: "#252D3A", borderRadius: 99, margin: "0 auto 20px" }} />
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
+            <h3 style={{ fontFamily: "'Playfair Display',serif", fontSize: 20, color: "#E2EAF4" }}>{title}</h3>
+            <Btn variant="ghost" onClick={onClose} style={{ padding: "6px 12px", fontSize: 18 }}>✕</Btn>
+          </div>
+          {children}
+        </div>
+      </div>
+    );
+    function App() {
+      const saved = loadData();
+      const [income, setIncome] = useState(saved?.income || DEFAULT.income);
+      const [fixed, setFixed] = useState(saved?.fixed || DEFAULT.fixed);
+      const [credits, setCredits] = useState(saved?.credits || DEFAULT.credits);
+      const [cards, setCards] = useState(saved?.cards || DEFAULT.cards);
+      const [advances, setAdvances] = useState(saved?.advances || DEFAULT.advances);
+      const [expenses, setExpenses] = useState(saved?.expenses || DEFAULT.expenses);
+      const [tab, setTab] = useState("dashboard");
+      const [modal, setModal] = useState(null);
+      const [incomeEdit, setIncomeEdit] = useState(false);
+      const [incomeVal, setIncomeVal] = useState(String(income));
+      useEffect(() => { saveData({ income, fixed, credits, cards, advances, expenses }); }, [income, fixed, credits, cards, advances, expenses]);
+      const totalFixed = useMemo(() => fixed.filter(f => f.active).reduce((s, f) => s + f.amount, 0), [fixed]);
+      const totalCredit = useMemo(() => credits.reduce((s, c) => s + c.monthlyPayment, 0), [credits]);
+      const totalCardMin = useMemo(() => cards.reduce((s, c) => s + c.minPayment, 0), [cards]);
+      const totalCardDebt = useMemo(() => cards.reduce((s, c) => s + c.used, 0), [cards]);
+      const totalVar = useMemo(() => expenses.reduce((s, e) => s + e.amount, 0), [expenses]);
+      const totalCreditDebt = useMemo(() => credits.reduce((s, c) => s + c.totalDebt, 0), [credits]);
+      const givenAdv = useMemo(() => advances.filter(a => a.type === "verilen" && a.status === "bekliyor").reduce((s, a) => s + a.amount, 0), [advances]);
+      const takenAdv = useMemo(() => advances.filter(a => a.type === "alınan" && a.status === "bekliyor").reduce((s, a) => s + a.amount, 0), [advances]);
+      const totalOut = totalFixed + totalCredit + totalCardMin + totalVar + givenAdv;
+      const free = income + takenAdv - totalOut;
+      const deficit = free < 0;
+      const [fForm, setFForm] = useState({ name: "", amount: "", dueDay: "1", category: "Fatura", active: true });
+      const [cForm, setCForm] = useState({ name: "", bank: "", totalDebt: "", monthlyPayment: "", remainingMonths: "", interestRate: "", dueDay: "1" });
+      const [kdForm, setKdForm] = useState({ name: "", bank: "", limit: "", used: "", dueDay: "20", minPayment: "", statement: "" });
+      const [aForm, setAForm] = useState({ name: "", amount: "", date: todayStr(), dueDate: "", type: "verilen", status: "bekliyor", note: "" });
+      const [eForm, setEForm] = useState({ description: "", amount: "", category: "Yiyecek", date: todayStr() });
+      const openAdd = (type) => {
+        setModal({ type, data: null });
+        if (type === "fixed") setFForm({ name: "", amount: "", dueDay: "1", category: "Fatura", active: true });
+        if (type === "credit") setCForm({ name: "", bank: "", totalDebt: "", monthlyPayment: "", remainingMonths: "", interestRate: "", dueDay: "1" });
+        if (type === "card") setKdForm({ name: "", bank: "", limit: "", used: "", dueDay: "20", minPayment: "", statement: "" });
+        if (type === "advance") setAForm({ name: "", amount: "", date: todayStr(), dueDate: "", type: "verilen", status: "bekliyor", note: "" });
+        if (type === "expense") setEForm({ description: "", amount: "", category: "Yiyecek", date: todayStr() });
+      };
+      const openEdit = (type, data) => {
+        setModal({ type, data });
+        if (type === "fixed") setFForm({ name: data.name, amount: String(data.amount), dueDay: String(data.dueDay), category: data.category, active: data.active });
+        if (type === "credit") setCForm({ name: data.name, bank: data.bank, totalDebt: String(data.totalDebt), monthlyPayment: String(data.monthlyPayment), remainingMonths: String(data.remainingMonths), interestRate: String(data.interestRate), dueDay: String(data.dueDay) });
+        if (type === "card") setKdForm({ name: data.name, bank: data.bank, limit: String(data.limit), used: String(data.used), dueDay: String(data.dueDay), minPayment: String(data.minPayment), statement: String(data.statement) });
+        if (type === "advance") setAForm({ name: data.name, amount: String(data.amount), date: data.date, dueDate: data.dueDate || "", type: data.type, status: data.status, note: data.note || "" });
+        if (type === "expense") setEForm({ description: data.description, amount: String(data.amount), category: data.category, date: data.date });
+      };
+      const closeModal = () => setModal(null);
+      const del = (type, id) => {
+        if (type === "fixed") setFixed(p => p.filter(x => x.id !== id));
+        if (type === "credit") setCredits(p => p.filter(x => x.id !== id));
+        if (type === "card") setCards(p => p.filter(x => x.id !== id));
+        if (type === "advance") setAdvances(p => p.filter(x => x.id !== id));
+        if (type === "expense") setExpenses(p => p.filter(x => x.id !== id));
+        closeModal();
+      };
+      const saveFixed = () => { if (!fForm.name || !fForm.amount) return; const e = { ...fForm, amount: +fForm.amount, dueDay: +fForm.dueDay }; if (modal.data) setFixed(p => p.map(x => x.id === modal.data.id ? { ...x, ...e } : x)); else setFixed(p => [...p, { id: uid(), ...e }]); closeModal(); };
+      const saveCredit = () => { if (!cForm.name || !cForm.monthlyPayment) return; const e = { ...cForm, totalDebt: +cForm.totalDebt, monthlyPayment: +cForm.monthlyPayment, remainingMonths: +cForm.remainingMonths, interestRate: +cForm.interestRate, dueDay: +cForm.dueDay }; if (modal.data) setCredits(p => p.map(x => x.id === modal.data.id ? { ...x, ...e } : x)); else setCredits(p => [...p, { id: uid(), ...e }]); closeModal(); };
+      const saveCard = () => { if (!kdForm.name || !kdForm.limit) return; const e = { ...kdForm, limit: +kdForm.limit, used: +kdForm.used, dueDay: +kdForm.dueDay, minPayment: +kdForm.minPayment, statement: +kdForm.statement }; if (modal.data) setCards(p => p.map(x => x.id === modal.data.id ? { ...x, ...e } : x)); else setCards(p => [...p, { id: uid(), ...e }]); closeModal(); };
+      const saveAdvance = () => { if (!aForm.name || !aForm.amount) return; const e = { ...aForm, amount: +aForm.amount }; if (modal.data) setAdvances(p => p.map(x => x.id === modal.data.id ? { ...x, ...e } : x)); else setAdvances(p => [...p, { id: uid(), ...e }]); closeModal(); };
+      const saveExpense = () => { if (!eForm.description || !eForm.amount) return; const e = { ...eForm, amount: +eForm.amount }; if (modal.data) setExpenses(p => p.map(x => x.id === modal.data.id ? { ...x, ...e } : x)); else setExpenses(p => [...p, { id: uid(), ...e }]); closeModal(); };
+      const tabAddType = { fixed: "fixed", credits: "credit", cards: "card", advances: "advance", expenses: "expense" };
+      return (
+        <div style={{ display: "flex", flexDirection: "column", height: "100%", background: "#0C1017", fontFamily: "'DM Sans',sans-serif" }}>
+          <div style={{ background: "#0E141C", borderBottom: "1px solid #1C2433", padding: "14px 18px 12px", flexShrink: 0 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <div style={{ fontFamily: "'Playfair Display',serif", fontSize: 22, fontWeight: 900, color: "#5BBFAD" }}>💰 Bütçem</div>
+                <div style={{ fontSize: 11, color: "#5A6B7D", marginTop: 1 }}>{monthName()}</div>
+              </div>
+              <div style={{ textAlign: "right" }}>
+                {incomeEdit ? (
+                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <Input value={incomeVal} onChange={e => setIncomeVal(e.target.value)} type="number" style={{ width: 120, fontSize: 14, padding: "6px 10px" }} autoFocus />
+                    <Btn onClick={() => { const v = +incomeVal; if (v > 0) setIncome(v); setIncomeEdit(false); }} style={{ padding: "6px 12px", fontSize: 13 }}>✓</Btn>
+                  </div>
+                ) : (
+                  <div onClick={() => { setIncomeVal(String(income)); setIncomeEdit(true); }} style={{ cursor: "pointer" }}>
+                    <div style={{ fontSize: 10, color: "#5A6B7D" }}>AYLIK GELİR ✏️</div>
+                    <div style={{ fontFamily: "'Playfair Display',serif", fontSize: 18, color: "#5BBFAD", fontWeight: 700 }}>{fmt(income)}</div>
+                  </div>
+                )}
+              </div>
+            </div>
+            <div style={{ marginTop: 10, background: deficit ? "#FF6B6B11" : "#4ECDC411", border: `1px solid ${deficit ? "#FF6B6B33" : "#4ECDC433"}`, borderRadius: 10, padding: "8px 14px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontSize: 12, color: deficit ? "#FF9F9F" : "#5BBFAD" }}>{deficit ? "⚠️ Bütçe Açığı!" : "✅ Bütçe Dengede"}</span>
+              <span style={{ fontFamily: "'Playfair Display',serif", fontSize: 16, fontWeight: 700, color: deficit ? "#FF6B6B" : "#4ECDC4" }}>{deficit ? "− " : "+ "}{fmt(Math.abs(free))}</span>
+            </div>
+          </div>
+          <div style={{ flex: 1, overflowY: "auto", padding: "18px 16px", WebkitOverflowScrolling: "touch" }}>
+            {tab === "dashboard" && (
+              <div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 16 }}>
+                  <StatBox label="Sabit Giderler" value={fmt(totalFixed)} color="#F7C59F" icon="⊟" />
+                  <StatBox label="Kredi Taksitleri" value={fmt(totalCredit)} color="#DDA0DD" icon="⊞" />
+                  <StatBox label="Kart Asgari" value={fmt(totalCardMin)} color="#FF9F9F" icon="⊡" sub={`Borç: ${fmt(totalCardDebt)}`} />
+                  <StatBox label="Değişken Gider" value={fmt(totalVar)} color="#FFEAA7" icon="◉" />
+                </div>
+                <div style={{ background: "#13181F", border: "1px solid #1C2433", borderRadius: 16, padding: 18, marginBottom: 16 }}>
+                  <div style={{ fontFamily: "'Playfair Display',serif", fontSize: 17, color: "#C8D8E8", marginBottom: 16 }}>Gelir Dağılımı</div>
+                  {[["Sabit Giderler", totalFixed, "#F7C59F"], ["Kredi Taksitleri", totalCredit, "#DDA0DD"], ["Kart Asgari Öde.", totalCardMin, "#FF9F9F"], ["Değişken Harcama", totalVar, "#FFEAA7"]].map(([label, amt, color]) => (
+                    <div key={label} style={{ marginBottom: 12 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5, fontSize: 12 }}>
+                        <span style={{ color: "#8899AA" }}>{label}</span>
+                        <span style={{ color, fontWeight: 600 }}>{fmt(amt)} <span style={{ color: "#5A6B7D" }}>({((amt/income)*100).toFixed(0)}%)</span></span>
+                      </div>
+                      <ProgressBar pct={(amt/income)*100} color={color} />
+                    </div>
+                  ))}
+                </div>
+                <div style={{ background: "#13181F", border: "1px solid #1C2433", borderRadius: 16, padding: 18 }}>
+                  <div style={{ fontFamily: "'Playfair Display',serif", fontSize: 17, color: "#C8D8E8", marginBottom: 14 }}>Özet Tablo</div>
+                  {[["Aylık Net Gelir", income, "#5BBFAD", "+"], ["Alınan Avanslar", takenAdv, "#4ECDC4", "+"], ["Sabit Giderler", totalFixed, "#F7C59F", "−"], ["Kredi Taksitleri", totalCredit, "#DDA0DD", "−"], ["Kart Asgari Öde.", totalCardMin, "#FF9F9F", "−"], ["Değişken Harcama", totalVar, "#FFEAA7", "−"], ["Verilen Avanslar", givenAdv, "#FF9F9F", "−"]].map(([label, amt, color, sign]) => (
+                    <div key={label} style={{ display: "flex", justifyContent: "space-between", padding: "9px 0", borderBottom: "1px solid #1C2433", fontSize: 13 }}>
+                      <span style={{ color: "#8899AA" }}>{label}</span>
+                      <span style={{ color, fontWeight: 600 }}>{sign} {fmt(amt)}</span>
+                    </div>
+                  ))}
+                  <div style={{ display: "flex", justifyContent: "space-between", paddingTop: 12, fontFamily: "'Playfair Display',serif", fontSize: 18 }}>
+                    <span style={{ color: "#E2EAF4" }}>Net Kalan</span>
+                    <span style={{ color: deficit ? "#FF6B6B" : "#4ECDC4", fontWeight: 700 }}>{deficit ? "− " : "+ "}{fmt(Math.abs(free))}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+            {tab === "fixed" && (
+              <div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 16 }}>
+                  <StatBox label="Toplam Aylık" value={fmt(totalFixed)} color="#F7C59F" />
+                  <StatBox label="Aktif Kalem" value={fixed.filter(f=>f.active).length} color="#5BBFAD" />
+                </div>
+                {fixed.map(f => (
+                  <div key={f.id} style={{ background: "#13181F", border: "1px solid #1C2433", borderRadius: 14, padding: "14px 16px", marginBottom: 10, opacity: f.active ? 1 : 0.5 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontWeight: 600, fontSize: 15, color: "#E2EAF4" }}>{f.name}</div>
+                        <div style={{ fontSize: 12, color: "#5A6B7D", marginTop: 3 }}>{f.category} · Ayın {f.dueDay}. günü</div>
+                      </div>
+                      <Badge color="#F7C59F">{fmt(f.amount)}</Badge>
+                    </div>
+                    <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                      <Btn variant="ghost" style={{ flex: 1, padding: "7px", fontSize: 12 }} onClick={() => setFixed(p => p.map(x => x.id === f.id ? { ...x, active: !x.active } : x))}>{f.active ? "⏸ Durdur" : "▶ Aktif"}</Btn>
+                      <Btn variant="ghost" style={{ padding: "7px 14px", fontSize: 13 }} onClick={() => openEdit("fixed", f)}>✏️</Btn>
+                      <Btn variant="danger" style={{ padding: "7px 14px", fontSize: 13 }} onClick={() => del("fixed", f.id)}>🗑️</Btn>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {tab === "credits" && (
+              <div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 16 }}>
+                  <StatBox label="Toplam Borç" value={fmt(totalCreditDebt)} color="#DDA0DD" />
+                  <StatBox label="Aylık Taksit" value={fmt(totalCredit)} color="#F7C59F" />
+                </div>
+                {credits.map(c => (
+                  <div key={c.id} style={{ background: "#13181F", border: "1px solid #1C2433", borderRadius: 16, padding: 18, marginBottom: 14 }}>
+                    <div style={{ fontFamily: "'Playfair Display',serif", fontSize: 17, color: "#E2EAF4" }}>{c.name}</div>
+                    <div style={{ fontSize: 12, color: "#5A6B7D", marginTop: 3, marginBottom: 14 }}>{c.bank} · %{c.interestRate} · Ayın {c.dueDay}. günü</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginBottom: 14 }}>
+                      {[["Kalan Borç", fmt(c.totalDebt), "#DDA0DD"], ["Aylık Taksit", fmt(c.monthlyPayment), "#F7C59F"], ["Kalan Ay", c.remainingMonths, "#5BBFAD"]].map(([l, v, col]) => (
+                        <div key={l} style={{ background: "#0C1017", borderRadius: 10, padding: "10px 12px" }}>
+                          <div style={{ fontSize: 10, color: "#5A6B7D", marginBottom: 4 }}>{l}</div>
+                          <div style={{ fontFamily: "'Playfair Display',serif", fontSize: 16, color: col, fontWeight: 700 }}>{v}</div>
+                        </div>
+                      ))}
+                    </div>
+                    <ProgressBar pct={100-(c.remainingMonths/240)*100} color="#DDA0DD" height={6} />
+                    <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                      <Btn variant="ghost" style={{ flex: 1, padding: "7px", fontSize: 12 }} onClick={() => openEdit("credit", c)}>✏️ Düzenle</Btn>
+                      <Btn variant="danger" style={{ padding: "7px 14px", fontSize: 13 }} onClick={() => del("credit", c.id)}>🗑️</Btn>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {tab === "cards" && (
+              <div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 16 }}>
+                  <StatBox label="Toplam Kullanılan" value={fmt(totalCardDebt)} color="#FF9F9F" />
+                  <StatBox label="Asgari Ödeme" value={fmt(totalCardMin)} color="#FFEAA7" />
+                </div>
+                {cards.map(c => {
+                  const pct = (c.used/c.limit)*100;
+                  const col = pct > 80 ? "#FF6B6B" : pct > 50 ? "#FFEAA7" : "#4ECDC4";
+                  return (
+                    <div key={c.id} style={{ background: "#13181F", border: "1px solid #1C2433", borderRadius: 16, padding: 18, marginBottom: 14 }}>
+                      <div style={{ fontFamily: "'Playfair Display',serif", fontSize: 17, color: "#E2EAF4" }}>{c.name}</div>
+                      <div style={{ fontSize: 12, color: "#5A6B7D", marginBottom: 14 }}>{c.bank} · Son ödeme: Ayın {c.dueDay}. günü</div>
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6, fontSize: 12 }}>
+                        <span style={{ color: "#8899AA" }}>Kullanım</span>
+                        <span style={{ color: col, fontWeight: 600 }}>{fmt(c.used)} / {fmt(c.limit)} ({pct.toFixed(0)}%)</span>
+                      </div>
+                      <ProgressBar pct={pct} color={col} height={10} />
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 14 }}>
+                        {[["Ekstre", fmt(c.statement), "#FF9F9F"], ["Asgari Ödeme", fmt(c.minPayment), "#FFEAA7"]].map(([l, v, color]) => (
+                          <div key={l} style={{ background: "#0C1017", borderRadius: 10, padding: "10px 12px" }}>
+                            <div style={{ fontSize: 10, color: "#5A6B7D", marginBottom: 4 }}>{l}</div>
+                            <div style={{ fontFamily: "'Playfair Display',serif", fontSize: 16, color, fontWeight: 700 }}>{v}</div>
+                          </div>
+                        ))}
+                      </div>
+                      <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                        <Btn variant="ghost" style={{ flex: 1, padding: "7px", fontSize: 12 }} onClick={() => openEdit("card", c)}>✏️ Düzenle</Btn>
+                        <Btn variant="danger" style={{ padding: "7px 14px", fontSize: 13 }} onClick={() => del("card", c.id)}>🗑️</Btn>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {tab === "advances" && (
+              <div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 16 }}>
+                  <StatBox label="Verilen (Alacak)" value={fmt(givenAdv)} color="#5BBFAD" icon="↗️" />
+                  <StatBox label="Alınan (Borç)" value={fmt(takenAdv)} color="#FF9F9F" icon="↙️" />
+                </div>
+                {advances.map(a => (
+                  <div key={a.id} style={{ background: "#13181F", border: "1px solid #1C2433", borderRadius: 14, padding: "14px 16px", marginBottom: 10 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 8 }}>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontWeight: 600, fontSize: 15, color: "#E2EAF4" }}>{a.name}</div>
+                        <div style={{ fontSize: 12, color: "#5A6B7D", marginTop: 3 }}>{a.type === "verilen" ? "↗️ Verilen" : "↙️ Alınan"} · {new Date(a.date).toLocaleDateString("tr-TR")}{a.dueDate ? ` → ${new Date(a.dueDate).toLocaleDateString("tr-TR")}` : ""}</div>
+                        {a.note && <div style={{ fontSize: 12, color: "#5A6B7D" }}>{a.note}</div>}
+                      </div>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-end" }}>
+                        <Badge color={a.type === "verilen" ? "#5BBFAD" : "#FF9F9F"}>{fmt(a.amount)}</Badge>
+                        <Badge color={a.status === "ödendi" ? "#4ECDC4" : "#FFEAA7"}>{a.status}</Badge>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                      {a.status === "bekliyor" && <Btn variant="success" style={{ flex: 1, padding: "7px", fontSize: 12 }} onClick={() => setAdvances(p => p.map(x => x.id === a.id ? { ...x, status: "ödendi" } : x))}>✓ Tamamlandı</Btn>}
+                      <Btn variant="ghost" style={{ padding: "7px 14px", fontSize: 13 }} onClick={() => openEdit("advance", a)}>✏️</Btn>
+                      <Btn variant="danger" style={{ padding: "7px 14px", fontSize: 13 }} onClick={() => del("advance", a.id)}>🗑️</Btn>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {tab === "expenses" && (
+              <div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 16 }}>
+                  <StatBox label="Bu Ay Toplam" value={fmt(totalVar)} color="#FFEAA7" />
+                  <StatBox label="İşlem Sayısı" value={expenses.length} color="#5BBFAD" />
+                </div>
+                {[...expenses].sort((a,b) => new Date(b.date)-new Date(a.date)).map(e => (
+                  <div key={e.id} style={{ background: "#13181F", border: "1px solid #1C2433", borderRadius: 14, padding: "14px 16px", marginBottom: 10 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 8 }}>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 15, color: "#E2EAF4" }}>{e.description}</div>
+                        <div style={{ fontSize: 12, color: "#5A6B7D", marginTop: 3 }}>{e.category} · {new Date(e.date).toLocaleDateString("tr-TR")}</div>
+                      </div>
+                      <Badge color="#FFEAA7">{fmt(e.amount)}</Badge>
+                    </div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <Btn variant="ghost" style={{ flex: 1, padding: "7px", fontSize: 12 }} onClick={() => openEdit("expense", e)}>✏️ Düzenle</Btn>
+                      <Btn variant="danger" style={{ padding: "7px 14px", fontSize: 13 }} onClick={() => del("expense", e.id)}>🗑️</Btn>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div style={{ background: "#0E141C", borderTop: "1px solid #1C2433", display: "flex", flexShrink: 0 }}>
+            {TABS.map(t => (
+              <button key={t.id} onClick={() => setTab(t.id)} style={{ flex: 1, padding: "10px 4px 12px", background: "none", border: "none", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
+                <span style={{ fontSize: 18, filter: tab === t.id ? "none" : "grayscale(100%) opacity(40%)" }}>{t.icon}</span>
+                <span style={{ fontSize: 9, fontFamily: "'DM Sans',sans-serif", color: tab === t.id ? "#5BBFAD" : "#5A6B7D", fontWeight: tab === t.id ? 600 : 400 }}>{t.label}</span>
+              </button>
+            ))}
+          </div>
+          {tab !== "dashboard" && (
+            <button onClick={() => openAdd(tabAddType[tab])} style={{ position: "fixed", bottom: 80, right: 20, width: 52, height: 52, borderRadius: "50%", background: "#5BBFAD", border: "none", cursor: "pointer", fontSize: 26, color: "#0C1017", fontWeight: 700, boxShadow: "0 4px 20px #5BBFAD55", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100 }}>+</button>
+          )}
+          {modal?.type === "fixed" && (<Modal title={modal.data ? "Sabit Gider Düzenle" : "Yeni Sabit Gider"} onClose={closeModal}><FRow label="BAŞLIK"><Input value={fForm.name} onChange={e => setFForm(p=>({...p,name:e.target.value}))} placeholder="Kira, Elektrik..." /></FRow><FRow label="TUTAR (₺)"><Input type="number" value={fForm.amount} onChange={e => setFForm(p=>({...p,amount:e.target.value}))} /></FRow><FRow label="KATEGORİ"><Sel value={fForm.category} onChange={e => setFForm(p=>({...p,category:e.target.value}))}>{FIXED_CATS.map(c=><option key={c}>{c}</option>)}</Sel></FRow><FRow label="ÖDEME GÜNÜ"><Input type="number" min="1" max="31" value={fForm.dueDay} onChange={e => setFForm(p=>({...p,dueDay:e.target.value}))} /></FRow><div style={{display:"flex",gap:10,marginTop:8}}><Btn onClick={saveFixed} style={{flex:1}}>Kaydet</Btn><Btn variant="ghost" onClick={closeModal}>İptal</Btn></div></Modal>)}
+          {modal?.type === "credit" && (<Modal title={modal.data ? "Kredi Düzenle" : "Yeni Kredi"} onClose={closeModal}><FRow label="KREDİ ADI"><Input value={cForm.name} onChange={e => setCForm(p=>({...p,name:e.target.value}))} placeholder="Konut Kredisi..." /></FRow><FRow label="BANKA"><Input value={cForm.bank} onChange={e => setCForm(p=>({...p,bank:e.target.value}))} /></FRow><FRow label="KALAN BORÇ (₺)"><Input type="number" value={cForm.totalDebt} onChange={e => setCForm(p=>({...p,totalDebt:e.target.value}))} /></FRow><FRow label="AYLIK TAKSİT (₺)"><Input type="number" value={cForm.monthlyPayment} onChange={e => setCForm(p=>({...p,monthlyPayment:e.target.value}))} /></FRow><FRow label="KALAN AY"><Input type="number" value={cForm.remainingMonths} onChange={e => setCForm(p=>({...p,remainingMonths:e.target.value}))} /></FRow><FRow label="FAİZ ORANI (%)"><Input type="number" step="0.01" value={cForm.interestRate} onChange={e => setCForm(p=>({...p,interestRate:e.target.value}))} /></FRow><FRow label="ÖDEME GÜNÜ"><Input type="number" min="1" max="31" value={cForm.dueDay} onChange={e => setCForm(p=>({...p,dueDay:e.target.value}))} /></FRow><div style={{display:"flex",gap:10,marginTop:8}}><Btn onClick={saveCredit} style={{flex:1}}>Kaydet</Btn><Btn variant="ghost" onClick={closeModal}>İptal</Btn></div></Modal>)}
+          {modal?.type === "card" && (<Modal title={modal.data ? "Kart Düzenle" : "Yeni Kredi Kartı"} onClose={closeModal}><FRow label="KART ADI"><Input value={kdForm.name} onChange={e => setKdForm(p=>({...p,name:e.target.value}))} placeholder="Bonus, Miles..." /></FRow><FRow label="BANKA"><Input value={kdForm.bank} onChange={e => setKdForm(p=>({...p,bank:e.target.value}))} /></FRow><FRow label="KREDİ LİMİTİ (₺)"><Input type="number" value={kdForm.limit} onChange={e => setKdForm(p=>({...p,limit:e.target.value}))} /></FRow><FRow label="KULLANILAN BORÇ (₺)"><Input type="number" value={kdForm.used} onChange={e => setKdForm(p=>({...p,used:e.target.value}))} /></FRow><FRow label="EKSTRE (₺)"><Input type="number" value={kdForm.statement} onChange={e => setKdForm(p=>({...p,statement:e.target.value}))} /></FRow><FRow label="ASGARİ ÖDEME (₺)"><Input type="number" value={kdForm.minPayment} onChange={e => setKdForm(p=>({...p,minPayment:e.target.value}))} /></FRow><FRow label="SON ÖDEME GÜNÜ"><Input type="number" min="1" max="31" value={kdForm.dueDay} onChange={e => setKdForm(p=>({...p,dueDay:e.target.value}))} /></FRow><div style={{display:"flex",gap:10,marginTop:8}}><Btn onClick={saveCard} style={{flex:1}}>Kaydet</Btn><Btn variant="ghost" onClick={closeModal}>İptal</Btn></div></Modal>)}
+          {modal?.type === "advance" && (<Modal title={modal.data ? "Avans Düzenle" : "Yeni Avans / Borç"} onClose={closeModal}><FRow label="KİŞİ / AÇIKLAMA"><Input value={aForm.name} onChange={e => setAForm(p=>({...p,name:e.target.value}))} placeholder="Ad Soyad..." /></FRow><FRow label="TUTAR (₺)"><Input type="number" value={aForm.amount} onChange={e => setAForm(p=>({...p,amount:e.target.value}))} /></FRow><FRow label="TÜR"><Sel value={aForm.type} onChange={e => setAForm(p=>({...p,type:e.target.value}))}><option value="verilen">Verilen (Alacak)</option><option value="alınan">Alınan (Borç)</option></Sel></FRow><FRow label="TARİH"><Input type="date" value={aForm.date} onChange={e => setAForm(p=>({...p,date:e.target.value}))} /></FRow><FRow label="VADE TARİHİ"><Input type="date" value={aForm.dueDate} onChange={e => setAForm(p=>({...p,dueDate:e.target.value}))} /></FRow><FRow label="DURUM"><Sel value={aForm.status} onChange={e => setAForm(p=>({...p,status:e.target.value}))}><option value="bekliyor">Bekliyor</option><option value="ödendi">Ödendi</option></Sel></FRow><FRow label="NOT"><Input value={aForm.note} onChange={e => setAForm(p=>({...p,note:e.target.value}))} placeholder="İsteğe bağlı..." /></FRow><div style={{display:"flex",gap:10,marginTop:8}}><Btn onClick={saveAdvance} style={{flex:1}}>Kaydet</Btn><Btn variant="ghost" onClick={closeModal}>İptal</Btn></div></Modal>)}
+          {modal?.type === "expense" && (<Modal title={modal.data ? "Harcama Düzenle" : "Yeni Harcama"} onClose={closeModal}><FRow label="AÇIKLAMA"><Input value={eForm.description} onChange={e => setEForm(p=>({...p,description:e.target.value}))} placeholder="Market, Akaryakıt..." /></FRow><FRow label="TUTAR (₺)"><Input type="number" value={eForm.amount} onChange={e => setEForm(p=>({...p,amount:e.target.value}))} /></FRow><FRow label="KATEGORİ"><Sel value={eForm.category} onChange={e => setEForm(p=>({...p,category:e.target.value}))}>{EXPENSE_CATS.map(c=><option key={c}>{c}</option>)}</Sel></FRow><FRow label="TARİH"><Input type="date" value={eForm.date} onChange={e => setEForm(p=>({...p,date:e.target.value}))} /></FRow><div style={{display:"flex",gap:10,marginTop:8}}><Btn onClick={saveExpense} style={{flex:1}}>Kaydet</Btn><Btn variant="ghost" onClick={closeModal}>İptal</Btn></div></Modal>)}
+        </div>
+      );
+    }
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
